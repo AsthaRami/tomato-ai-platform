@@ -12,9 +12,8 @@ import {
   Trash2,
   User,
   Wrench,
-  Zap,
 } from "lucide-react";
-import { sendAgentChat, triggerCacheHitDemo } from "@/lib/api";
+import { sendAgentChat } from "@/lib/api";
 import type { AgentToolCall, MockOrderRecord } from "@/lib/types";
 
 interface ChatMessage {
@@ -138,49 +137,6 @@ export function AgentChatTab({ orders, onRefreshOrders, onViewTrace }: AgentChat
     }
   }
 
-  async function handleTestCacheHit() {
-    if (sending) return;
-    const demoPrompt =
-      "Order TMT-1001 was 90 minutes late due to rain. What is Tomato's refund policy for this?";
-    setMessages((prev) => [...prev, { role: "user", content: demoPrompt }]);
-    setSending(true);
-    try {
-      const res = await triggerCacheHitDemo({
-        message: demoPrompt,
-        prime_if_miss: true,
-      });
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: res.reply,
-          trace_id: res.trace_id,
-          provider: res.provider,
-          model: res.model,
-          prompt_version: res.prompt_version,
-          pii_redacted_count: res.pii_redacted_count,
-          cache_hit: res.cache_hit,
-          primed: res.primed,
-          cost_inr: res.cost_inr,
-          latency_ms: res.latency_ms,
-          blocked: false,
-        },
-      ]);
-      onRefreshOrders();
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: `Cache demo failed: ${err instanceof Error ? err.message : "Unknown error"}`,
-          blocked: true,
-        },
-      ]);
-    } finally {
-      setSending(false);
-    }
-  }
-
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
       {/* Chat Panel */}
@@ -215,14 +171,6 @@ export function AgentChatTab({ orders, onRefreshOrders, onViewTrace }: AgentChat
 
           {/* Quick Scenario Pills */}
           <div className="mt-3 flex flex-wrap gap-1.5">
-            <button
-              disabled={sending}
-              onClick={handleTestCacheHit}
-              className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
-            >
-              <Zap className="h-3 w-3" />
-              Test Cache Hit (Repeat TMT-1001)
-            </button>
             {QUICK_SCENARIOS.map((sc) => (
               <button
                 key={sc.label}
@@ -283,12 +231,6 @@ export function AgentChatTab({ orders, onRefreshOrders, onViewTrace }: AgentChat
                 {/* Gateway Telemetry Badges */}
                 {msg.role === "assistant" && (msg.trace_id || msg.provider) && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
-                    {msg.cache_hit && (
-                      <span className="badge border border-amber-300/70 bg-amber-500/15 font-semibold text-amber-700 dark:border-amber-500/40 dark:text-amber-300">
-                        <Zap className="h-3 w-3" />
-                        CACHE HIT{msg.primed ? " (warmed + repeated)" : ""}
-                      </span>
-                    )}
                     {msg.provider && (
                       <span className="badge bg-slate-200/70 font-mono text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                         {msg.provider} · {msg.model}
