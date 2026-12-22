@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
+  Download,
   GitFork,
   Search,
   ShieldCheck,
@@ -73,6 +74,73 @@ export function TracesTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [teamFilter, providerFilter, searchId, highlightedTraceId, refreshToken]);
 
+  function handleExportCsv() {
+    if (traces.length === 0) return;
+    const headers = [
+      "request_id",
+      "created_at",
+      "team_name",
+      "provider",
+      "model_used",
+      "model_requested",
+      "tokens_in",
+      "tokens_out",
+      "total_tokens",
+      "cost_inr",
+      "latency_ms",
+      "cache_hit",
+      "fallback_used",
+      "fallback_from",
+      "pii_redacted_count",
+      "guardrail_blocked",
+      "has_tools",
+      "prompt_version",
+      "status_code",
+      "error_message",
+    ];
+    const escapeCell = (val: unknown) => {
+      const str = val === null || val === undefined ? "" : String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+    const rows = traces.map((tr) =>
+      [
+        tr.request_id,
+        tr.created_at,
+        tr.team_name,
+        tr.provider,
+        tr.model_used,
+        tr.model_requested,
+        tr.tokens_in,
+        tr.tokens_out,
+        tr.total_tokens,
+        tr.cost_inr,
+        tr.latency_ms,
+        tr.cache_hit,
+        tr.fallback_used,
+        tr.fallback_from,
+        tr.pii_redacted_count,
+        tr.guardrail_blocked,
+        tr.has_tools,
+        tr.prompt_version,
+        tr.status_code,
+        tr.error_message,
+      ]
+        .map(escapeCell)
+        .join(",")
+    );
+    const csv = [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.setAttribute("download", `tomato-traces-${stamp}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -85,7 +153,7 @@ export function TracesTab({
           </p>
         </div>
 
-        {/* Filters */}
+        {/* Filters & Export */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
@@ -135,6 +203,16 @@ export function TracesTab({
               Clear
             </button>
           )}
+          <button
+            type="button"
+            className="btn-secondary py-1.5 text-xs"
+            disabled={traces.length === 0}
+            onClick={handleExportCsv}
+            title="Download currently displayed traces as CSV"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export CSV
+          </button>
         </div>
       </div>
 

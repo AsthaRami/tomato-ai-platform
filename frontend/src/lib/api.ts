@@ -162,6 +162,16 @@ export function sendAgentChat(payload: {
   });
 }
 
+export function triggerCacheHitDemo(payload?: {
+  message?: string;
+  prime_if_miss?: boolean;
+}): Promise<AgentChatResponse> {
+  return apiFetch<AgentChatResponse>("/api/agent/cache-demo", {
+    method: "POST",
+    body: JSON.stringify(payload || { prime_if_miss: true }),
+  });
+}
+
 export function setProviderOutage(
   provider: string,
   enabled: boolean

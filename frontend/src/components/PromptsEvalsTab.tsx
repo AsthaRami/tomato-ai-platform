@@ -13,16 +13,24 @@ import {
   Trophy,
 } from "lucide-react";
 import { createPrompt, promotePrompt, triggerEvalRun } from "@/lib/api";
-import type { EvalRunRecord, PromptRecord } from "@/lib/types";
+import type { EvalRunRecord, PromptRecord, ShadowModeState } from "@/lib/types";
 import { ShadowModeCard } from "./ShadowModeCard";
 
 interface PromptsEvalsTabProps {
   prompts: PromptRecord[];
   evalRuns: EvalRunRecord[];
+  shadowState?: ShadowModeState | null;
+  onShadowStateChange?: (next: ShadowModeState) => void;
   onRefresh: () => void;
 }
 
-export function PromptsEvalsTab({ prompts, evalRuns, onRefresh }: PromptsEvalsTabProps) {
+export function PromptsEvalsTab({
+  prompts,
+  evalRuns,
+  shadowState,
+  onShadowStateChange,
+  onRefresh,
+}: PromptsEvalsTabProps) {
   const [showNewPrompt, setShowNewPrompt] = useState(false);
   const [name, setName] = useState("refund-resolution");
   const [version, setVersion] = useState("v3");
@@ -130,7 +138,10 @@ export function PromptsEvalsTab({ prompts, evalRuns, onRefresh }: PromptsEvalsTa
       )}
 
       {/* Live A/B Shadow Mode Control Card */}
-      <ShadowModeCard />
+      <ShadowModeCard
+        externalState={shadowState}
+        onStateChange={onShadowStateChange}
+      />
 
       {/* New Prompt Form */}
       {showNewPrompt && (

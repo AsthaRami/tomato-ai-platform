@@ -230,6 +230,9 @@ export interface AgentChatResponse {
   prompt_version: string;
   pii_redacted_count: number;
   fallback_used: boolean;
+  cache_hit?: boolean;
+  cache_status?: string;
+  primed?: boolean;
   cost_inr: number;
   latency_ms: number;
   status_code: number;

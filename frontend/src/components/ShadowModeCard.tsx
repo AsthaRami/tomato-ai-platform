@@ -5,24 +5,37 @@ import { GitCompare, Loader2, Power, RefreshCw, Trophy } from "lucide-react";
 import { fetchShadowMode, updateShadowMode } from "@/lib/api";
 import type { ShadowModeState } from "@/lib/types";
 
-export function ShadowModeCard() {
-  const [state, setState] = useState<ShadowModeState | null>(null);
+interface ShadowModeCardProps {
+  externalState?: ShadowModeState | null;
+  onStateChange?: (next: ShadowModeState) => void;
+}
+
+export function ShadowModeCard({ externalState, onStateChange }: ShadowModeCardProps) {
+  const [state, setState] = useState<ShadowModeState | null>(externalState ?? null);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Sync whenever the header Refresh button re-fetches Shadow Mode state
+  useEffect(() => {
+    if (externalState) {
+      setState(externalState);
+    }
+  }, [externalState]);
 
   const loadShadow = useCallback(async () => {
     setLoading(true);
     try {
       const data = await fetchShadowMode();
       setState(data);
+      onStateChange?.(data);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load Shadow Mode state");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onStateChange]);
 
   useEffect(() => {
     loadShadow();
@@ -44,6 +57,7 @@ export function ShadowModeCard() {
         shadow_provider: state?.shadow_provider || "groq",
       });
       setState(updated);
+      onStateChange?.(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to toggle Shadow Mode");
     } finally {
@@ -60,6 +74,7 @@ export function ShadowModeCard() {
         shadow_provider: provider,
       });
       setState(updated);
+      onStateChange?.(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update shadow provider");
     } finally {

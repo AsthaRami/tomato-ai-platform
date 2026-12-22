@@ -17,6 +17,7 @@ import {
   fetchMetrics,
   fetchMockOrders,
   fetchPrompts,
+  fetchShadowMode,
   fetchTeams,
 } from "@/lib/api";
 import type {
@@ -24,6 +25,7 @@ import type {
   EvalRunRecord,
   MockOrderRecord,
   PromptRecord,
+  ShadowModeState,
   TeamRecord,
 } from "@/lib/types";
 import { AgentChatTab } from "./AgentChatTab";
@@ -50,6 +52,7 @@ export function DashboardShell() {
   const [prompts, setPrompts] = useState<PromptRecord[]>([]);
   const [evalRuns, setEvalRuns] = useState<EvalRunRecord[]>([]);
   const [orders, setOrders] = useState<MockOrderRecord[]>([]);
+  const [shadowState, setShadowState] = useState<ShadowModeState | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -65,21 +68,24 @@ export function DashboardShell() {
   }, [darkMode]);
 
   const loadAll = useCallback(async (silent = false) => {
+    const started = Date.now();
     if (!silent) setRefreshing(true);
     setError(null);
     try {
-      const [m, t, p, e, o] = await Promise.all([
+      const [m, t, p, e, o, s] = await Promise.all([
         fetchMetrics(),
         fetchTeams(),
         fetchPrompts(),
         fetchEvalRuns(),
         fetchMockOrders(),
+        fetchShadowMode().catch(() => null),
       ]);
       setMetrics(m);
       setTeams(t.items);
       setPrompts(p.items);
       setEvalRuns(e.items);
       setOrders(o.items);
+      if (s) setShadowState(s);
       setLastUpdated(
         new Date().toLocaleTimeString([], {
           hour: "2-digit",
@@ -95,6 +101,13 @@ export function DashboardShell() {
         }`
       );
     } finally {
+      // Ensure a crisp visible spin when manually triggered even on fast responses
+      if (!silent) {
+        const elapsed = Date.now() - started;
+        if (elapsed < 350) {
+          await new Promise((r) => setTimeout(r, 350 - elapsed));
+        }
+      }
       setLoading(false);
       setRefreshing(false);
     }
@@ -175,8 +188,12 @@ export function DashboardShell() {
 
             <button
               onClick={() => loadAll(false)}
-              className="btn-secondary p-2"
-              title="Refresh dashboard now"
+              disabled={refreshing}
+              className={`btn-secondary p-2 transition ${
+                refreshing ? "border-tomato-500/50 text-tomato-500" : ""
+              }`}
+              title="Refresh metrics, traces, teams, prompts & shadow mode"
+              aria-label="Refresh dashboard"
             >
               <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
             </button>
@@ -229,7 +246,13 @@ export function DashboardShell() {
         )}
         {activeTab === "teams" && <TeamsTab teams={teams} onRefresh={loadAll} />}
         {activeTab === "prompts" && (
-          <PromptsEvalsTab prompts={prompts} evalRuns={evalRuns} onRefresh={loadAll} />
+          <PromptsEvalsTab
+            prompts={prompts}
+            evalRuns={evalRuns}
+            shadowState={shadowState}
+            onShadowStateChange={setShadowState}
+            onRefresh={loadAll}
+          />
         )}
         {activeTab === "traces" && (
           <TracesTab
