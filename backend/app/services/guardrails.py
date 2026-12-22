@@ -131,7 +131,10 @@ def redact_messages(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
 def check_blocked_topics(
     messages: list[dict[str, Any]], blocked_topics: list[str] | None
 ) -> tuple[bool, str | None]:
-    """Check incoming user messages against the team's `blocked_topics` list.
+    """Check only the LATEST incoming user message against the team's `blocked_topics` list.
+
+    Scanning only the latest user turn prevents a previously blocked message in
+    conversation history from poisoning subsequent benign turns.
 
     Returns:
         `(is_blocked, matched_topic)`
@@ -143,19 +146,25 @@ def check_blocked_topics(
     if not normalized_topics:
         return False, None
 
-    user_texts: list[str] = []
-    for msg in messages:
+    latest_user_text = ""
+    for msg in reversed(messages):
         if str(msg.get("role") or "").lower() != "user":
             continue
         content = msg.get("content")
         if isinstance(content, str):
-            user_texts.append(content)
+            latest_user_text = content
         elif isinstance(content, list):
-            for part in content:
-                if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
-                    user_texts.append(part["text"])
+            parts = [
+                part["text"]
+                for part in content
+                if isinstance(part, dict)
+                and part.get("type") == "text"
+                and isinstance(part.get("text"), str)
+            ]
+            latest_user_text = "\n".join(parts)
+        break
 
-    combined = "\n".join(user_texts).lower()
+    combined = latest_user_text.lower()
     if not combined:
         return False, None
 

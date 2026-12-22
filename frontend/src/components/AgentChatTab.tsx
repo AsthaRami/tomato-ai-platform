@@ -9,6 +9,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
   User,
   Wrench,
   Zap,
@@ -65,25 +66,37 @@ const QUICK_SCENARIOS = [
   },
 ];
 
+const WELCOME_MESSAGE: ChatMessage = {
+  role: "assistant",
+  content:
+    "Hi! I'm Tomato's Refund-Resolution Agent. Every message I send goes strictly through the Tomato AI Gateway (PII redaction, blocked-topic guardrails, tool calling, cost tracking, and async tracing). Try a quick scenario below!",
+};
+
 export function AgentChatTab({ orders, onRefreshOrders, onViewTrace }: AgentChatTabProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: "assistant",
-      content:
-        "Hi! I'm Tomato's Refund-Resolution Agent. Every message I send goes strictly through the Tomato AI Gateway (PII redaction, blocked-topic guardrails, tool calling, cost tracking, and async tracing). Try a quick scenario below!",
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+
+  function handleClearChat() {
+    if (sending) return;
+    setMessages([WELCOME_MESSAGE]);
+    setInput("");
+  }
 
   async function sendPrompt(text: string) {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
 
     const userMsg: ChatMessage = { role: "user", content: trimmed };
-    const nextHistory = messages
-      .slice(-8)
-      .map((m) => ({ role: m.role, content: m.content }));
+    // Exclude blocked turns and the user message immediately preceding them from history
+    const cleanHistory: { role: "user" | "assistant"; content: string }[] = [];
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      const next = messages[i + 1];
+      if (m.blocked || (m.role === "user" && next?.blocked)) continue;
+      cleanHistory.push({ role: m.role, content: m.content });
+    }
+    const nextHistory = cleanHistory.slice(-8);
 
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
@@ -188,6 +201,16 @@ export function AgentChatTab({ orders, onRefreshOrders, onViewTrace }: AgentChat
                 </p>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={handleClearChat}
+              disabled={sending || messages.length <= 1}
+              className="btn-secondary py-1.5 text-xs"
+              title="Reset conversation history"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear Chat
+            </button>
           </div>
 
           {/* Quick Scenario Pills */}
