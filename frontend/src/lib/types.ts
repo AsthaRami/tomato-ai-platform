@@ -235,3 +235,31 @@ export interface AgentChatResponse {
   status_code: number;
   blocked: boolean;
 }
+
+export interface ShadowComparisonRecord {
+  request_id: string;
+  primary_provider: string;
+  primary_model: string;
+  primary_latency_ms: number;
+  primary_cost_inr: number;
+  shadow_provider: string;
+  shadow_model: string;
+  shadow_latency_ms: number;
+  shadow_cost_inr: number;
+  shadow_tokens_in: number;
+  shadow_tokens_out: number;
+  shadow_status: "ok" | "error";
+  shadow_error: string | null;
+  winner: "Primary Faster" | "Shadow Faster";
+  created_at: string;
+}
+
+export interface ShadowModeState {
+  enabled: boolean;
+  shadow_provider: "groq" | "gemini";
+  total_comparisons: number;
+  primary_wins: number;
+  shadow_wins: number;
+  in_flight: number;
+  records: ShadowComparisonRecord[];
+}

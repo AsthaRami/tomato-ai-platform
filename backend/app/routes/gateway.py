@@ -190,6 +190,9 @@ async def _sse_passthrough(
     cache_eligible: bool,
     cache_embedding: list[float] | None,
     cache_embedding_backend: str | None,
+    shadow_svc: Any = None,
+    shadow_payload: dict[str, Any] | None = None,
+    providers_map: dict[str, Any] | None = None,
 ) -> AsyncIterator[bytes]:
     """Yield upstream SSE chunks verbatim, guarantee `data: [DONE]`, and account cost."""
     saw_done = False
@@ -311,6 +314,18 @@ async def _sse_passthrough(
                 model=resolved_model,
                 embedding=cache_embedding,
                 embedding_backend=cache_embedding_backend,
+            )
+
+        # Fire-and-forget Shadow Mode comparison for streaming requests too
+        if shadow_svc is not None and shadow_payload is not None and providers_map is not None:
+            shadow_svc.schedule_comparison(
+                request_id=trace_base["request_id"],
+                primary_provider=resolved_provider,
+                primary_model=resolved_model,
+                primary_latency_ms=latency_ms,
+                primary_cost_inr=cost_inr,
+                sanitized_payload=shadow_payload,
+                providers=providers_map,
             )
 
         await _enqueue_trace_safe(
@@ -631,6 +646,9 @@ async def chat_completions(
                 cache_eligible=cache_eligible,
                 cache_embedding=cache_result.embedding,
                 cache_embedding_backend=cache_result.embedding_backend,
+                shadow_svc=getattr(request.app.state, "shadow_mode", None),
+                shadow_payload=request_dict,
+                providers_map=providers,
             ),
             media_type="text/event-stream",
             headers=headers,
@@ -733,6 +751,19 @@ async def chat_completions(
         )
 
     latency_ms = (time.perf_counter() - started_at) * 1000.0
+
+    # Fire-and-forget Shadow Mode comparison (zero added latency for user)
+    shadow_svc = getattr(request.app.state, "shadow_mode", None)
+    if shadow_svc is not None:
+        shadow_svc.schedule_comparison(
+            request_id=request_id,
+            primary_provider=route_result.provider,
+            primary_model=route_result.model,
+            primary_latency_ms=latency_ms,
+            primary_cost_inr=total_cost_inr,
+            sanitized_payload=request_dict,
+            providers=providers,
+        )
     await _enqueue_trace_safe(
         {
             "request_id": request_id,

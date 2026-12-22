@@ -24,6 +24,7 @@ from app.services.limits import LimitsService
 from app.services.router import SmartRouter
 from app.services.seed import seed_initial_data
 from app.services.semantic_cache import SemanticCacheService
+from app.services.shadow_mode import ShadowModeService
 from app.services.tracer import TraceWorker
 from app.state import state_store
 
@@ -118,6 +119,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     semantic_cache.set_http_client(http_client)
     await semantic_cache.initialize()
     app.state.semantic_cache = semantic_cache
+
+    # Live A/B Shadow Mode service
+    app.state.shadow_mode = ShadowModeService(settings=settings)
 
     # M7 non-blocking async trace pipeline worker
     trace_worker = TraceWorker(store=state_store)
@@ -230,6 +234,34 @@ async def toggle_provider_outage(
         "enabled": body.enabled,
         "circuit_breaker": status_snapshot,
     }
+
+
+class ShadowModeConfigRequest(BaseModel):
+    """Toggle & target provider body for `POST /admin/shadow-mode`."""
+
+    enabled: bool
+    shadow_provider: str | None = None
+
+
+@app.post("/admin/shadow-mode", tags=["admin"])
+async def configure_shadow_mode(
+    body: ShadowModeConfigRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """Enable/disable live A/B Shadow Mode and select shadow provider (`groq` | `gemini`)."""
+    try:
+        return request.app.state.shadow_mode.configure(
+            enabled=body.enabled,
+            shadow_provider=body.shadow_provider,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/admin/shadow-mode", tags=["admin"])
+async def get_shadow_mode(request: Request) -> dict[str, Any]:
+    """Return current Shadow Mode configuration and latest comparison records."""
+    return request.app.state.shadow_mode.get_state()
 
 
 @app.get("/health", response_model=HealthResponse, tags=["health"])

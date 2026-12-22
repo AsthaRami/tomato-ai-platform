@@ -6,6 +6,7 @@ import type {
   MockOrderRecord,
   PromptRecord,
   RoutingStrategy,
+  ShadowModeState,
   TeamRecord,
   TraceRecord,
 } from "./types";
@@ -168,5 +169,19 @@ export function setProviderOutage(
   return apiFetch(`/admin/providers/${encodeURIComponent(provider)}/outage`, {
     method: "POST",
     body: JSON.stringify({ enabled }),
+  });
+}
+
+export function fetchShadowMode(): Promise<ShadowModeState> {
+  return apiFetch<ShadowModeState>("/admin/shadow-mode");
+}
+
+export function updateShadowMode(payload: {
+  enabled: boolean;
+  shadow_provider?: "groq" | "gemini";
+}): Promise<ShadowModeState> {
+  return apiFetch<ShadowModeState>("/admin/shadow-mode", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }

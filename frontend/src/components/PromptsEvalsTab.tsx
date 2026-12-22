@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { createPrompt, promotePrompt, triggerEvalRun } from "@/lib/api";
 import type { EvalRunRecord, PromptRecord } from "@/lib/types";
+import { ShadowModeCard } from "./ShadowModeCard";
 
 interface PromptsEvalsTabProps {
   prompts: PromptRecord[];
@@ -127,6 +128,9 @@ export function PromptsEvalsTab({ prompts, evalRuns, onRefresh }: PromptsEvalsTa
           {error}
         </div>
       )}
+
+      {/* Live A/B Shadow Mode Control Card */}
+      <ShadowModeCard />
 
       {/* New Prompt Form */}
       {showNewPrompt && (
