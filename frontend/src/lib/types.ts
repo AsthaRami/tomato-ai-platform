@@ -2,6 +2,7 @@ export type RoutingStrategy = "cheapest" | "fastest" | "best_quality";
 
 export interface CircuitBreakerStatus {
   state: "CLOSED" | "OPEN" | "HALF_OPEN";
+  simulated_outage?: boolean;
   failures_in_window: number;
   failure_threshold: number;
   window_seconds: number;

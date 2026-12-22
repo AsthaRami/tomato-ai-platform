@@ -10,12 +10,13 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.database import AsyncSessionLocal, check_db_health, close_db, init_db
 from app.models import ApiKey, RoutingPolicy, Team
-from app.providers import build_provider_registry
+from app.providers import SUPPORTED_PROVIDERS, build_provider_registry
 from app.routes import admin, agent, eval_hooks, gateway, prompts
 from app.schemas import HealthResponse
 from app.security import hash_api_key, slugify
@@ -199,6 +200,36 @@ app.include_router(agent.router)
 if settings.enable_eval_hooks:
     app.include_router(eval_hooks.router)
     logger.info("Eval hook endpoints enabled: POST /api/eval/team, GET /api/eval/providers")
+
+
+class ProviderOutageRequest(BaseModel):
+    """Toggle body for `POST /admin/providers/{provider}/outage`."""
+
+    enabled: bool
+
+
+@app.post("/admin/providers/{provider}/outage", tags=["admin"])
+async def toggle_provider_outage(
+    provider: str,
+    body: ProviderOutageRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """Force a provider's circuit breaker OPEN (simulated outage) or reset it CLOSED."""
+    canonical = provider.strip().lower()
+    if canonical not in SUPPORTED_PROVIDERS:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Unknown provider '{provider}'. Supported providers: {list(SUPPORTED_PROVIDERS)}",
+        )
+
+    status_snapshot = await request.app.state.router.circuit_breaker.force_outage(
+        canonical, enabled=body.enabled
+    )
+    return {
+        "provider": canonical,
+        "enabled": body.enabled,
+        "circuit_breaker": status_snapshot,
+    }
 
 
 @app.get("/health", response_model=HealthResponse, tags=["health"])

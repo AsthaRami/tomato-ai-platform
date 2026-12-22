@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -8,17 +9,33 @@ import {
   Database,
   IndianRupee,
   Layers,
+  Loader2,
+  Power,
+  RotateCcw,
   ShieldAlert,
   Zap,
 } from "lucide-react";
+import { setProviderOutage } from "@/lib/api";
 import type { AdminMetrics, CircuitBreakerStatus } from "@/lib/types";
 
 interface OverviewTabProps {
   metrics: AdminMetrics | null;
   loading: boolean;
+  onRefresh: () => void | Promise<void>;
 }
 
-function CircuitBadge({ provider, status }: { provider: string; status: CircuitBreakerStatus }) {
+function CircuitBadge({
+  provider,
+  status,
+  toggling,
+  onToggle,
+}: {
+  provider: string;
+  status: CircuitBreakerStatus;
+  toggling: boolean;
+  onToggle: (provider: string, enabled: boolean) => void;
+}) {
+  const isOpen = status.state === "OPEN";
   const styles =
     status.state === "CLOSED"
       ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
@@ -35,10 +52,17 @@ function CircuitBadge({ provider, status }: { provider: string; status: CircuitB
 
   return (
     <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-semibold capitalize text-slate-900 dark:text-slate-100">
-          {provider}
-        </span>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold capitalize text-slate-900 dark:text-slate-100">
+            {provider}
+          </span>
+          {status.simulated_outage && (
+            <span className="rounded-full bg-rose-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-rose-600 dark:text-rose-300">
+              SIMULATED
+            </span>
+          )}
+        </div>
         <span className={`badge border ${styles}`}>
           <Icon className="h-3.5 w-3.5" />
           {status.state}
@@ -57,10 +81,16 @@ function CircuitBadge({ provider, status }: { provider: string; status: CircuitB
             {status.total_trips}
           </span>
         </div>
-        {status.cooldown_remaining_s > 0 && (
+        {status.simulated_outage ? (
           <div className="col-span-2 text-rose-600 dark:text-rose-400">
-            Cooldown remaining: <span className="font-mono">{status.cooldown_remaining_s}s</span>
+            Manual outage active — traffic fails over automatically
           </div>
+        ) : (
+          status.cooldown_remaining_s > 0 && (
+            <div className="col-span-2 text-rose-600 dark:text-rose-400">
+              Cooldown remaining: <span className="font-mono">{status.cooldown_remaining_s}s</span>
+            </div>
+          )
         )}
       </div>
       {status.last_error && (
@@ -68,11 +98,57 @@ function CircuitBadge({ provider, status }: { provider: string; status: CircuitB
           Last error: {status.last_error}
         </p>
       )}
+      <div className="border-t border-slate-200/70 pt-2.5 dark:border-slate-800">
+        <button
+          type="button"
+          disabled={toggling}
+          onClick={() => onToggle(provider, !isOpen)}
+          className={`inline-flex w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+            isOpen
+              ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+              : "border-rose-300 bg-white text-rose-600 hover:bg-rose-50 dark:border-rose-500/40 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-500/10"
+          }`}
+        >
+          {toggling ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : isOpen ? (
+            <RotateCcw className="h-3.5 w-3.5" />
+          ) : (
+            <Power className="h-3.5 w-3.5" />
+          )}
+          {toggling
+            ? isOpen
+              ? "Restoring..."
+              : "Triggering..."
+            : isOpen
+            ? "Restore Provider"
+            : "Simulate Outage"}
+        </button>
+      </div>
     </div>
   );
 }
 
-export function OverviewTab({ metrics, loading }: OverviewTabProps) {
+export function OverviewTab({ metrics, loading, onRefresh }: OverviewTabProps) {
+  const [togglingProvider, setTogglingProvider] = useState<string | null>(null);
+  const [toggleError, setToggleError] = useState<string | null>(null);
+
+  async function handleToggleOutage(provider: string, enabled: boolean) {
+    setTogglingProvider(provider);
+    setToggleError(null);
+    try {
+      await setProviderOutage(provider, enabled);
+      await onRefresh();
+    } catch (err) {
+      setToggleError(
+        `Failed to update ${provider} outage state: ${
+          err instanceof Error ? err.message : "Unknown error"
+        }`
+      );
+    } finally {
+      setTogglingProvider(null);
+    }
+  }
   if (loading && !metrics) {
     return (
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5">
@@ -180,9 +256,20 @@ export function OverviewTab({ metrics, loading }: OverviewTabProps) {
               Store: {metrics.redis.mode}
             </span>
           </div>
+          {toggleError && (
+            <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+              {toggleError}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {Object.entries(metrics.circuit_breakers || {}).map(([provider, cb]) => (
-              <CircuitBadge key={provider} provider={provider} status={cb} />
+              <CircuitBadge
+                key={provider}
+                provider={provider}
+                status={cb}
+                toggling={togglingProvider === provider}
+                onToggle={handleToggleOutage}
+              />
             ))}
           </div>
         </div>

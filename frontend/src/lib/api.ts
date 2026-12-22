@@ -1,6 +1,7 @@
 import type {
   AdminMetrics,
   AgentChatResponse,
+  CircuitBreakerStatus,
   EvalRunRecord,
   MockOrderRecord,
   PromptRecord,
@@ -157,5 +158,15 @@ export function sendAgentChat(payload: {
   return apiFetch<AgentChatResponse>("/api/agent/chat", {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export function setProviderOutage(
+  provider: string,
+  enabled: boolean
+): Promise<{ provider: string; enabled: boolean; circuit_breaker: CircuitBreakerStatus }> {
+  return apiFetch(`/admin/providers/${encodeURIComponent(provider)}/outage`, {
+    method: "POST",
+    body: JSON.stringify({ enabled }),
   });
 }

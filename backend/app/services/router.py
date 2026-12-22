@@ -79,6 +79,7 @@ class CircuitBreaker:
             "failure_timestamps": [],
             "opened_until": 0.0,
             "probe_in_flight": False,
+            "simulated_outage": False,
             "last_error": None,
             "last_transition_at": time.time(),
             "total_trips": 0,
@@ -112,7 +113,7 @@ class CircuitBreaker:
                 return True, STATE_CLOSED, False
 
             if current == STATE_OPEN:
-                if now >= float(state.get("opened_until", 0.0)):
+                if not state.get("simulated_outage", False) and now >= float(state.get("opened_until", 0.0)):
                     state["state"] = STATE_HALF_OPEN
                     state["probe_in_flight"] = True
                     state["last_transition_at"] = now
@@ -197,6 +198,37 @@ class CircuitBreaker:
             await self._save(provider, state)
             return state["state"]
 
+    async def force_outage(self, provider: str, enabled: bool) -> dict[str, Any]:
+        """Force a provider's circuit breaker OPEN (simulated outage) or reset it CLOSED."""
+        now = time.time()
+        async with self._lock:
+            state = await self._load(provider)
+            if enabled:
+                state["state"] = STATE_OPEN
+                state["simulated_outage"] = True
+                # Keep circuit OPEN until explicitly restored via enabled=false
+                state["opened_until"] = now + 86_400.0
+                state["probe_in_flight"] = False
+                state["last_error"] = "Simulated outage enabled from Admin Dashboard."
+                state["last_transition_at"] = now
+                state["total_trips"] = int(state.get("total_trips", 0)) + 1
+                await self._save(provider, state)
+                logger.warning("Simulated outage ENABLED for provider '%s' (circuit -> OPEN).", provider)
+            else:
+                state["state"] = STATE_CLOSED
+                state["simulated_outage"] = False
+                state["consecutive_failures"] = 0
+                state["failure_timestamps"] = []
+                state["opened_until"] = 0.0
+                state["probe_in_flight"] = False
+                state["last_error"] = None
+                state["last_transition_at"] = now
+                await self._save(provider, state)
+                logger.info("Simulated outage DISABLED for provider '%s' (circuit -> CLOSED).", provider)
+
+        statuses = await self.get_status((provider,))
+        return statuses[provider]
+
     async def get_status(self, providers: tuple[str, ...] = SUPPORTED_PROVIDERS) -> dict[str, dict[str, Any]]:
         """Expose current circuit breaker snapshot for `/health` and `/api/admin/metrics`."""
         now = time.time()
@@ -204,18 +236,23 @@ class CircuitBreaker:
         for provider in providers:
             state = await self._load(provider)
             effective_state = state["state"]
+            is_simulated = bool(state.get("simulated_outage", False))
             opened_until = float(state.get("opened_until", 0.0))
             cooldown_remaining = 0.0
             if effective_state == STATE_OPEN:
-                cooldown_remaining = max(0.0, opened_until - now)
-                if cooldown_remaining == 0.0:
-                    effective_state = STATE_HALF_OPEN
+                if is_simulated:
+                    cooldown_remaining = 0.0
+                else:
+                    cooldown_remaining = max(0.0, opened_until - now)
+                    if cooldown_remaining == 0.0:
+                        effective_state = STATE_HALF_OPEN
             cutoff = now - self.window_seconds
             recent_failures = sum(
                 1 for t in state.get("failure_timestamps", []) if float(t) >= cutoff
             )
             snapshot[provider] = {
                 "state": effective_state,
+                "simulated_outage": is_simulated,
                 "failures_in_window": recent_failures,
                 "failure_threshold": self.failure_threshold,
                 "window_seconds": self.window_seconds,

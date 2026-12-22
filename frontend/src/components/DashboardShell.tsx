@@ -187,7 +187,9 @@ export function DashboardShell() {
           </div>
         )}
 
-        {activeTab === "overview" && <OverviewTab metrics={metrics} loading={loading} />}
+        {activeTab === "overview" && (
+          <OverviewTab metrics={metrics} loading={loading} onRefresh={loadAll} />
+        )}
         {activeTab === "teams" && <TeamsTab teams={teams} onRefresh={loadAll} />}
         {activeTab === "prompts" && (
           <PromptsEvalsTab prompts={prompts} evalRuns={evalRuns} onRefresh={loadAll} />
