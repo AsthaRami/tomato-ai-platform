@@ -34,6 +34,12 @@ export interface AdminMetrics {
   cache_hit_rate: number;
   total_spend_inr: number;
   total_budget_inr: number;
+  savings_from_cache_inr?: number;
+  savings_from_routing_inr?: number;
+  total_saved_inr?: number;
+  savings_percent?: number;
+  baseline_model?: string;
+  baseline_total_inr?: number;
   spend_by_team: SpendByTeamItem[];
   requests_by_provider: Record<string, number>;
   providers_configured: Record<string, boolean>;

@@ -13,6 +13,7 @@ import {
   Power,
   RotateCcw,
   ShieldAlert,
+  TrendingDown,
   Zap,
 } from "lucide-react";
 import { setProviderOutage } from "@/lib/api";
@@ -213,10 +214,15 @@ export function OverviewTab({ metrics, loading, onRefresh }: OverviewTabProps) {
     0
   );
 
+  const savingsCache = metrics.savings_from_cache_inr ?? 0;
+  const savingsRouting = metrics.savings_from_routing_inr ?? 0;
+  const totalSaved = metrics.total_saved_inr ?? 0;
+  const savingsPercent = metrics.savings_percent ?? 0;
+
   return (
     <div className="space-y-6">
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {kpis.map((kpi) => {
           const Icon = kpi.icon;
           return (
@@ -238,6 +244,31 @@ export function OverviewTab({ metrics, loading, onRefresh }: OverviewTabProps) {
             </div>
           );
         })}
+
+        {/* Total Money Saved (₹) KPI Card */}
+        <div className="card border-emerald-300/70 bg-emerald-50/40 p-5 transition hover:border-emerald-400 dark:border-emerald-500/30 dark:bg-emerald-500/[0.06] dark:hover:border-emerald-500/50">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-medium uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  Total Money Saved
+                </p>
+                <span className="badge border border-emerald-300/80 bg-emerald-500/15 font-mono text-[10px] font-semibold text-emerald-700 dark:border-emerald-500/40 dark:text-emerald-300">
+                  Saved ~{savingsPercent.toFixed(0)}%
+                </span>
+              </div>
+              <p className="mt-2 font-mono text-2xl font-bold tracking-tight text-emerald-700 dark:text-emerald-300">
+                ₹{totalSaved.toFixed(4)}
+              </p>
+            </div>
+            <div className="rounded-xl bg-emerald-500/15 p-2 text-emerald-600 dark:text-emerald-400">
+              <TrendingDown className="h-4 w-4" />
+            </div>
+          </div>
+          <p className="mt-2 font-mono text-[11px] text-emerald-700/80 dark:text-emerald-300/80">
+            Cache: ₹{savingsCache.toFixed(4)} • Smart Routing: ₹{savingsRouting.toFixed(4)}
+          </p>
+        </div>
       </div>
 
       {/* Circuit Breakers + Pipeline Health */}

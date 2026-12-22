@@ -26,10 +26,13 @@ from app.config import get_settings
 from app.database import get_db
 from app.models import ApiKey, MockOrder, RoutingPolicy, Team, Trace
 from app.security import generate_api_key, slugify
-from app.services.limits import get_full_pricing_table_inr
+from app.services.limits import calculate_cost_inr, get_full_pricing_table_inr
 from app.state import state_store
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+# Baseline premium model used to estimate savings vs. smart routing + semantic caching
+SAVINGS_BASELINE_MODEL = "gemini-2.5-pro"
 
 
 # ---------------------------------------------------------------------------
@@ -144,10 +147,19 @@ async def get_admin_metrics(
     queue_depth = await state_store.queue_depth()
     worker_stats = request.app.state.trace_worker.stats if hasattr(request.app.state, "trace_worker") else {}
 
-    # Aggregate trace metrics
+    # Aggregate trace metrics (including token counts for savings calculation)
     trace_rows = (
         await db.execute(
-            select(Trace.latency_ms, Trace.status_code, Trace.cache_hit, Trace.cost_inr, Trace.provider, Trace.team_id)
+            select(
+                Trace.latency_ms,
+                Trace.status_code,
+                Trace.cache_hit,
+                Trace.cost_inr,
+                Trace.provider,
+                Trace.team_id,
+                Trace.prompt_tokens,
+                Trace.completion_tokens,
+            )
         )
     ).all()
 
@@ -168,9 +180,65 @@ async def get_admin_metrics(
         else trace_cache_hit_rate
     )
 
+    # Real savings calculator: actual spend vs. baseline premium model with zero caching
+    non_cached_ok = [
+        (int(r[6] or 0), int(r[7] or 0), float(r[3] or 0.0))
+        for r in trace_rows
+        if int(r[1] or 200) < 400 and not bool(r[2])
+    ]
+    avg_prompt_tok = (
+        sum(t[0] for t in non_cached_ok) / len(non_cached_ok)
+        if non_cached_ok
+        else 120.0
+    )
+    avg_completion_tok = (
+        sum(t[1] for t in non_cached_ok) / len(non_cached_ok)
+        if non_cached_ok
+        else 150.0
+    )
+
+    savings_from_cache_inr = 0.0
+    savings_from_routing_inr = 0.0
+    actual_ok_spend = 0.0
+
+    for _, status_code, is_hit, cost_val, _, _, p_tok, c_tok in trace_rows:
+        if int(status_code or 200) >= 400:
+            continue
+        p_t = int(p_tok or 0)
+        c_t = int(c_tok or 0)
+        cost_f = float(cost_val or 0.0)
+        if bool(is_hit):
+            est_p = p_t if p_t > 0 else int(round(avg_prompt_tok))
+            est_c = c_t if c_t > 0 else int(round(avg_completion_tok))
+            savings_from_cache_inr += calculate_cost_inr(
+                model=SAVINGS_BASELINE_MODEL,
+                prompt_tokens=est_p,
+                completion_tokens=est_c,
+                usd_to_inr_rate=settings.usd_to_inr_rate,
+            )
+        else:
+            actual_ok_spend += cost_f
+            baseline_cost = calculate_cost_inr(
+                model=SAVINGS_BASELINE_MODEL,
+                prompt_tokens=p_t,
+                completion_tokens=c_t,
+                usd_to_inr_rate=settings.usd_to_inr_rate,
+            )
+            savings_from_routing_inr += max(0.0, baseline_cost - cost_f)
+
+    savings_from_cache_inr = round(savings_from_cache_inr, 6)
+    savings_from_routing_inr = round(savings_from_routing_inr, 6)
+    total_saved_inr = round(savings_from_cache_inr + savings_from_routing_inr, 6)
+    baseline_total_inr = round(actual_ok_spend + total_saved_inr, 6)
+    savings_percent = (
+        round((total_saved_inr / baseline_total_inr) * 100.0, 1)
+        if baseline_total_inr > 0
+        else 0.0
+    )
+
     provider_breakdown: dict[str, int] = {}
     team_req_counts: dict[str, int] = {}
-    for _, _, _, _, prov, tid in trace_rows:
+    for _, _, _, _, prov, tid, _, _ in trace_rows:
         if prov:
             provider_breakdown[str(prov)] = provider_breakdown.get(str(prov), 0) + 1
         if tid:
@@ -212,6 +280,20 @@ async def get_admin_metrics(
         "cache_hit_rate": round(float(cache_hit_rate), 4),
         "total_spend_inr": round(max(total_team_spend, trace_spend), 6),
         "total_budget_inr": round(total_budget, 2),
+        "savings_from_cache_inr": savings_from_cache_inr,
+        "savings_from_routing_inr": savings_from_routing_inr,
+        "total_saved_inr": total_saved_inr,
+        "savings_percent": savings_percent,
+        "baseline_model": SAVINGS_BASELINE_MODEL,
+        "baseline_total_inr": baseline_total_inr,
+        "savings": {
+            "baseline_model": SAVINGS_BASELINE_MODEL,
+            "baseline_total_inr": baseline_total_inr,
+            "savings_from_cache_inr": savings_from_cache_inr,
+            "savings_from_routing_inr": savings_from_routing_inr,
+            "total_saved_inr": total_saved_inr,
+            "savings_percent": savings_percent,
+        },
         "spend_by_team": spend_by_team,
         "requests_by_provider": provider_breakdown,
         "providers_configured": settings.configured_providers,
