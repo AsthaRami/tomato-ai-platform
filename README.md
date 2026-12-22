@@ -179,7 +179,7 @@ curl -i -X POST http://localhost:8000/v1/chat/completions \
   -H "Authorization: Bearer $API_KEY" \
   -H "X-Tomato-Chaos: fail-provider=gemini" \
   -H "Content-Type: application/json" \
-  -d '{"model": "gemini-2.5-flash", "messages": [{"role": "user", "content": "Confirm fallback works."}]}'
+  -d '{"model": "gemini-3.5-flash-lite", "messages": [{"role": "user", "content": "Confirm fallback works."}]}'
 # Check headers: X-Tomato-Provider: groq | X-Tomato-Fallback: true
 
 # 6. PII redaction check (check X-Tomato-PII-Redacted header & Traces tab)

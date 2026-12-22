@@ -49,13 +49,13 @@ class Settings(BaseSettings):
     # --- LLM Provider 1: Google Gemini (OpenAI-compatible endpoint) ---
     gemini_api_key: str | None = None
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
-    gemini_model: str = "gemini-2.5-flash"
-    gemini_quality_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_quality_model: str = "gemini-3.5-flash-lite"
 
     # --- LLM Provider 2: Groq (OpenAI-compatible endpoint) ---
     groq_api_key: str | None = None
     groq_base_url: str = "https://api.groq.com/openai/v1"
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "llama-3.1-8b-instant"
     groq_fast_model: str = "llama-3.1-8b-instant"
 
     # --- Gateway HTTP & resilience settings ---
