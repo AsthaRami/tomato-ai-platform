@@ -25,13 +25,32 @@ tomato-ai-platform/
 │   │       └── eval_hooks.py    # POST /api/eval/team, GET /api/eval/providers
 │   ├── requirements.txt
 │   └── .env.example
-├── frontend/                    # Next.js 14 Admin UI (coming in a later step)
+├── frontend/                    # Next.js 14 (App Router) + Tailwind CSS + Lucide Admin UI
+│   ├── src/app/                 # Layout, styles, dashboard entry
+│   ├── src/components/          # Overview, Teams, Prompts & Evals, Traces, Refund Agent tabs
+│   ├── src/lib/                 # Typed API client & TypeScript types
+│   └── .env.local.example
 └── README.md
 ```
 
 ---
 
-## Quick Start (Backend — Step 1 / M1)
+## Quick Start (Full Stack: Backend + Admin UI)
+
+### Frontend (Next.js 14 Dashboard — G1)
+
+```bash
+cd frontend
+Copy-Item .env.local.example .env.local   # macOS/Linux: cp .env.local.example .env.local
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000` to access all 5 tabs: **Overview**, **Teams & Policies**, **Prompts & Evals**, **Traces Explorer**, and **Refund Agent Demo**.
+
+---
+
+## Quick Start (Backend — M1–M8)
 
 ### 1. Create a virtual environment & install dependencies
 

@@ -31,7 +31,7 @@ class StateStore:
         self._lock = asyncio.Lock()
 
         # In-memory fallback stores
-        self._trace_queue: deque[str] = deque(maxlen=10_000)
+        self._trace_queue: asyncio.Queue[str] = asyncio.Queue(maxsize=10_000)
         self._sliding_windows: dict[str, deque[float]] = {}
         self._kv_store: dict[str, tuple[str, float | None]] = {}
 
@@ -142,7 +142,7 @@ class StateStore:
     # ------------------------------------------------------------------
 
     async def enqueue_trace(self, payload: dict[str, Any]) -> None:
-        """Push a serialized trace event to Redis list or in-memory deque."""
+        """Push a serialized trace event to Redis list or in-memory asyncio.Queue."""
         settings = get_settings()
         serialized = json.dumps(payload, default=str)
 
@@ -153,18 +153,58 @@ class StateStore:
             except Exception as exc:
                 logger.warning("Redis trace enqueue failed, buffering in memory: %s", exc)
 
-        async with self._lock:
-            self._trace_queue.append(serialized)
+        try:
+            self._trace_queue.put_nowait(serialized)
+        except asyncio.QueueFull:
+            # Drop oldest event rather than ever blocking the gateway hot path
+            try:
+                _ = self._trace_queue.get_nowait()
+                self._trace_queue.put_nowait(serialized)
+            except Exception:
+                pass
+
+    async def dequeue_trace(self, timeout_s: float = 0.5) -> dict[str, Any] | None:
+        """Pop one trace event for the background worker (Redis or asyncio.Queue)."""
+        settings = get_settings()
+        if self.is_redis:
+            try:
+                item = await self._redis.blpop(
+                    settings.trace_queue_key, timeout=max(1, int(timeout_s))
+                )
+                if item and len(item) == 2:
+                    data = json.loads(item[1])
+                    return data if isinstance(data, dict) else None
+                return None
+            except Exception as exc:
+                logger.debug("Redis trace dequeue fallback to memory: %s", exc)
+
+        try:
+            raw = await asyncio.wait_for(self._trace_queue.get(), timeout=timeout_s)
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except asyncio.TimeoutError:
+            return None
+        except Exception:
+            return None
+
+    def dequeue_trace_nowait(self) -> dict[str, Any] | None:
+        """Non-blocking drain helper used when batching writes in the worker."""
+        try:
+            raw = self._trace_queue.get_nowait()
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
 
     async def queue_depth(self) -> int:
         """Return approximate number of queued trace events."""
         settings = get_settings()
         if self.is_redis:
             try:
-                return int(await self._redis.llen(settings.trace_queue_key))
+                return int(await self._redis.llen(settings.trace_queue_key)) + self._trace_queue.qsize()
             except Exception:
                 pass
-        return len(self._trace_queue)
+        return self._trace_queue.qsize()
 
     # ------------------------------------------------------------------
     # Sliding-window RPM rate limiter (Redis ZSET + in-memory deque)

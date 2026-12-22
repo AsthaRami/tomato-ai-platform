@@ -1,4 +1,4 @@
-"""FastAPI entrypoint for the Tomato AI Platform (Data Plane Gateway)."""
+"""FastAPI entrypoint for the Tomato AI Platform (Data Plane + Control Plane)."""
 
 from __future__ import annotations
 
@@ -7,22 +7,23 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from app.config import get_settings
-from app.database import AsyncSessionLocal, check_db_health, close_db, get_db, init_db
-from app.models import ApiKey, RoutingPolicy, Team, Trace
+from app.database import AsyncSessionLocal, check_db_health, close_db, init_db
+from app.models import ApiKey, RoutingPolicy, Team
 from app.providers import build_provider_registry
-from app.routes import eval_hooks, gateway
+from app.routes import admin, agent, eval_hooks, gateway, prompts
 from app.schemas import HealthResponse
 from app.security import hash_api_key, slugify
-from app.services.limits import LimitsService, get_full_pricing_table_inr
+from app.services.limits import LimitsService
 from app.services.router import SmartRouter
+from app.services.seed import seed_initial_data
 from app.services.semantic_cache import SemanticCacheService
+from app.services.tracer import TraceWorker
 from app.state import state_store
 
 settings = get_settings()
@@ -86,7 +87,7 @@ async def _ensure_bootstrap_team() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Manage DB schema init, Redis connection, httpx pool, and M2–M5 services."""
+    """Manage DB schema, seed data, Redis, TraceWorker, httpx pool, and M2–M8 services."""
     logger.info(
         "Starting %s v%s (%s) | eval_hooks=%s",
         settings.app_name,
@@ -97,6 +98,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     await init_db()
     await _ensure_bootstrap_team()
+    refund_agent_api_key = await seed_initial_data()
+    app.state.refund_agent_api_key = refund_agent_api_key
+
     await state_store.connect()
 
     http_client = httpx.AsyncClient(
@@ -106,7 +110,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.http_client = http_client
     app.state.providers = build_provider_registry(settings, http_client)
 
-    # Instantiate M2–M5 data-plane services
+    # M2–M5 data-plane intelligence services
     app.state.router = SmartRouter(settings=settings, store=state_store)
     app.state.limits = LimitsService(settings=settings, store=state_store)
     semantic_cache = SemanticCacheService(settings=settings)
@@ -114,10 +118,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await semantic_cache.initialize()
     app.state.semantic_cache = semantic_cache
 
+    # M7 non-blocking async trace pipeline worker
+    trace_worker = TraceWorker(store=state_store)
+    app.state.trace_worker = trace_worker
+    trace_worker.start()
+
     try:
         yield
     finally:
         logger.info("Shutting down %s...", settings.app_name)
+        await trace_worker.stop()
         await http_client.aclose()
         await state_store.close()
         await close_db()
@@ -128,7 +138,8 @@ app = FastAPI(
     version=settings.app_version,
     description=(
         "Production-grade, OpenAI-compatible internal LLM Gateway with routing, "
-        "fallbacks, circuit breaker, budgets, rate limits, semantic cache, and guardrails."
+        "fallbacks, circuit breaker, budgets, rate limits, semantic cache, guardrails, "
+        "async traces, prompt registry, eval runner, and refund-resolution agent."
     ),
     lifespan=lifespan,
 )
@@ -139,6 +150,20 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=[
+        "X-Tomato-Request-Id",
+        "X-Tomato-Provider",
+        "X-Tomato-Model",
+        "X-Tomato-Cache",
+        "X-Tomato-Fallback",
+        "X-Tomato-Fallback-Used",
+        "X-Tomato-Chaos-Triggered",
+        "X-Tomato-Routing-Strategy",
+        "X-Tomato-Latency-Ms",
+        "X-Tomato-PII-Redacted",
+        "X-Tomato-JSON-Repaired",
+        "X-Tomato-Cost-INR",
+    ],
 )
 
 
@@ -160,10 +185,17 @@ async def openai_compatible_http_exception_handler(
     )
 
 
-# Always mount OpenAI-compatible gateway routes
+# Data Plane (OpenAI-compatible gateway)
 app.include_router(gateway.router)
 
-# Mount evaluation hooks only when explicitly enabled
+# Control Plane Admin APIs (M6 & M7)
+app.include_router(admin.router)
+app.include_router(prompts.router)
+
+# Reference App: Refund-Resolution Agent (M8)
+app.include_router(agent.router)
+
+# Evaluation hooks (mounted only when explicitly enabled)
 if settings.enable_eval_hooks:
     app.include_router(eval_hooks.router)
     logger.info("Eval hook endpoints enabled: POST /api/eval/team, GET /api/eval/providers")
@@ -202,43 +234,3 @@ async def health_check(request: Request) -> HealthResponse:
         cache=cache_metrics,
         eval_hooks_enabled=settings.enable_eval_hooks,
     )
-
-
-@app.get("/api/admin/metrics", tags=["admin"])
-async def admin_metrics(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> dict[str, Any]:
-    """Return live gateway operational metrics (circuit breakers, cache, spend, queue depth)."""
-    cb_status = await request.app.state.router.circuit_breaker.get_status()
-    cache_metrics = request.app.state.semantic_cache.metrics()
-    redis_status = await state_store.health()
-    queue_depth = await state_store.queue_depth()
-
-    team_row = (
-        await db.execute(
-            select(
-                func.count(Team.id),
-                func.coalesce(func.sum(Team.spent_inr), 0.0),
-                func.coalesce(func.sum(Team.budget_inr), 0.0),
-            )
-        )
-    ).first()
-    trace_count = (await db.execute(select(func.count(Trace.id)))).scalar_one()
-
-    return {
-        "service": settings.app_name,
-        "version": settings.app_version,
-        "providers_configured": settings.configured_providers,
-        "circuit_breakers": cb_status,
-        "semantic_cache": cache_metrics,
-        "redis": redis_status,
-        "trace_queue_depth": queue_depth,
-        "totals": {
-            "teams": int(team_row[0] if team_row else 0),
-            "spent_inr": round(float(team_row[1] if team_row else 0.0), 6),
-            "budget_inr": round(float(team_row[2] if team_row else 0.0), 2),
-            "persisted_traces": int(trace_count or 0),
-        },
-        "pricing_inr_per_1k": get_full_pricing_table_inr(settings.usd_to_inr_rate),
-    }
