@@ -66,9 +66,25 @@ class Settings(BaseSettings):
     default_budget_inr: float = 500.0
     usd_to_inr_rate: float = 84.0
 
-    # --- Circuit breaker settings (used in M2 / respected by state store) ---
-    circuit_breaker_failure_threshold: int = 3
-    circuit_breaker_recovery_seconds: int = 30
+    # --- Circuit breaker & retry settings (M2) ---
+    router_max_retries_per_provider: int = 2
+    router_retry_base_delay_s: float = 0.25
+    router_retry_max_delay_s: float = 2.0
+    circuit_breaker_failure_threshold: int = 5
+    circuit_breaker_window_seconds: int = 30
+    circuit_breaker_recovery_seconds: int = 20
+
+    # --- Semantic cache settings (M4) ---
+    semantic_cache_enabled: bool = True
+    semantic_cache_similarity_threshold: float = 0.92
+    semantic_cache_ttl_seconds: int = 3600
+    semantic_cache_max_entries_per_team: int = 500
+    gemini_embedding_model: str = "text-embedding-004"
+    semantic_cache_use_remote_embeddings: bool = True
+
+    # --- Guardrails settings (M5) ---
+    guardrails_pii_redaction_enabled: bool = True
+    guardrails_json_repair_enabled: bool = True
 
     # --- Optional dev bootstrap key (leave empty in production) ---
     bootstrap_team_name: str = "default-team"

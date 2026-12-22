@@ -72,4 +72,6 @@ class HealthResponse(BaseModel):
     database: dict[str, Any]
     redis: dict[str, Any]
     providers: dict[str, bool]
+    circuit_breakers: dict[str, Any] = Field(default_factory=dict)
+    cache: dict[str, Any] = Field(default_factory=dict)
     eval_hooks_enabled: bool

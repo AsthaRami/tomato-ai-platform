@@ -4,21 +4,25 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.database import AsyncSessionLocal, check_db_health, close_db, init_db
-from app.models import ApiKey, RoutingPolicy, Team
+from app.database import AsyncSessionLocal, check_db_health, close_db, get_db, init_db
+from app.models import ApiKey, RoutingPolicy, Team, Trace
 from app.providers import build_provider_registry
 from app.routes import eval_hooks, gateway
 from app.schemas import HealthResponse
 from app.security import hash_api_key, slugify
+from app.services.limits import LimitsService, get_full_pricing_table_inr
+from app.services.router import SmartRouter
+from app.services.semantic_cache import SemanticCacheService
 from app.state import state_store
 
 settings = get_settings()
@@ -82,7 +86,7 @@ async def _ensure_bootstrap_team() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Manage DB schema init, Redis connection, and shared httpx client pool."""
+    """Manage DB schema init, Redis connection, httpx pool, and M2–M5 services."""
     logger.info(
         "Starting %s v%s (%s) | eval_hooks=%s",
         settings.app_name,
@@ -102,6 +106,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.http_client = http_client
     app.state.providers = build_provider_registry(settings, http_client)
 
+    # Instantiate M2–M5 data-plane services
+    app.state.router = SmartRouter(settings=settings, store=state_store)
+    app.state.limits = LimitsService(settings=settings, store=state_store)
+    semantic_cache = SemanticCacheService(settings=settings)
+    semantic_cache.set_http_client(http_client)
+    await semantic_cache.initialize()
+    app.state.semantic_cache = semantic_cache
+
     try:
         yield
     finally:
@@ -116,7 +128,7 @@ app = FastAPI(
     version=settings.app_version,
     description=(
         "Production-grade, OpenAI-compatible internal LLM Gateway with routing, "
-        "fallbacks, chaos testing hooks, streaming, and tool-call pass-through."
+        "fallbacks, circuit breaker, budgets, rate limits, semantic cache, and guardrails."
     ),
     lifespan=lifespan,
 )
@@ -158,12 +170,20 @@ if settings.enable_eval_hooks:
 
 
 @app.get("/health", response_model=HealthResponse, tags=["health"])
-async def health_check() -> HealthResponse:
-    """Return gateway health, DB/Redis status, and configured LLM providers."""
+async def health_check(request: Request) -> HealthResponse:
+    """Return gateway health, DB/Redis status, providers, circuit breakers, and cache stats."""
     db_ok, db_error = await check_db_health()
     redis_status = await state_store.health()
     providers = settings.configured_providers
     any_provider = any(providers.values())
+
+    cb_status: dict[str, Any] = {}
+    if hasattr(request.app.state, "router"):
+        cb_status = await request.app.state.router.circuit_breaker.get_status()
+
+    cache_metrics: dict[str, Any] = {}
+    if hasattr(request.app.state, "semantic_cache"):
+        cache_metrics = request.app.state.semantic_cache.metrics()
 
     overall = "ok" if (db_ok and any_provider) else "degraded"
     return HealthResponse(
@@ -178,5 +198,47 @@ async def health_check() -> HealthResponse:
         },
         redis=redis_status,
         providers=providers,
+        circuit_breakers=cb_status,
+        cache=cache_metrics,
         eval_hooks_enabled=settings.enable_eval_hooks,
     )
+
+
+@app.get("/api/admin/metrics", tags=["admin"])
+async def admin_metrics(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Return live gateway operational metrics (circuit breakers, cache, spend, queue depth)."""
+    cb_status = await request.app.state.router.circuit_breaker.get_status()
+    cache_metrics = request.app.state.semantic_cache.metrics()
+    redis_status = await state_store.health()
+    queue_depth = await state_store.queue_depth()
+
+    team_row = (
+        await db.execute(
+            select(
+                func.count(Team.id),
+                func.coalesce(func.sum(Team.spent_inr), 0.0),
+                func.coalesce(func.sum(Team.budget_inr), 0.0),
+            )
+        )
+    ).first()
+    trace_count = (await db.execute(select(func.count(Trace.id)))).scalar_one()
+
+    return {
+        "service": settings.app_name,
+        "version": settings.app_version,
+        "providers_configured": settings.configured_providers,
+        "circuit_breakers": cb_status,
+        "semantic_cache": cache_metrics,
+        "redis": redis_status,
+        "trace_queue_depth": queue_depth,
+        "totals": {
+            "teams": int(team_row[0] if team_row else 0),
+            "spent_inr": round(float(team_row[1] if team_row else 0.0), 6),
+            "budget_inr": round(float(team_row[2] if team_row else 0.0), 2),
+            "persisted_traces": int(trace_count or 0),
+        },
+        "pricing_inr_per_1k": get_full_pricing_table_inr(settings.usd_to_inr_rate),
+    }

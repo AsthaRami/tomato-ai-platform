@@ -1,10 +1,10 @@
 """Redis client wrapper with automatic in-memory fallback.
 
 Ensures local development and evaluation tests never break when Redis is not
-running. Provides foundations for:
+running. Backs:
 - Async trace queue (`enqueue_trace` -> Redis list or in-memory deque)
-- Rate limiting (`check_rate_limit`, wired into gateway in M2)
-- Circuit breaker state (`record_provider_success` / `record_provider_failure`, M2)
+- Per-key sliding-window RPM rate limiter (`sliding_window_rate_limit`)
+- Provider circuit breaker state (`get_json` / `set_json` / `cb_record_*`)
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from collections import deque
 from typing import Any
 
@@ -31,12 +32,16 @@ class StateStore:
 
         # In-memory fallback stores
         self._trace_queue: deque[str] = deque(maxlen=10_000)
-        self._rate_counters: dict[str, tuple[int, float]] = {}
-        self._cb_state: dict[str, dict[str, Any]] = {}
+        self._sliding_windows: dict[str, deque[float]] = {}
+        self._kv_store: dict[str, tuple[str, float | None]] = {}
 
     @property
     def mode(self) -> str:
         return self._mode
+
+    @property
+    def is_redis(self) -> bool:
+        return self._mode == "redis" and self._redis is not None
 
     async def connect(self) -> None:
         """Attempt to connect to Redis; fall back cleanly to in-memory mode."""
@@ -79,13 +84,58 @@ class StateStore:
 
     async def health(self) -> dict[str, Any]:
         """Return state store health metadata without raising."""
-        if self._mode == "redis" and self._redis is not None:
+        if self.is_redis:
             try:
                 await self._redis.ping()
                 return {"status": "ok", "mode": "redis"}
             except Exception as exc:
                 return {"status": "degraded", "mode": "memory_fallback", "error": str(exc)}
         return {"status": "ok", "mode": "memory"}
+
+    # ------------------------------------------------------------------
+    # Generic JSON KV store (used by Circuit Breaker state persistence)
+    # ------------------------------------------------------------------
+
+    async def get_json(self, key: str) -> dict[str, Any] | None:
+        if self.is_redis:
+            try:
+                raw = await self._redis.get(key)
+                if raw is None:
+                    return None
+                data = json.loads(raw)
+                return data if isinstance(data, dict) else None
+            except Exception as exc:
+                logger.warning("Redis GET failed for %s, falling back to memory: %s", key, exc)
+
+        now = time.time()
+        async with self._lock:
+            item = self._kv_store.get(key)
+            if item is None:
+                return None
+            raw, expires_at = item
+            if expires_at is not None and now >= expires_at:
+                self._kv_store.pop(key, None)
+                return None
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+
+    async def set_json(
+        self, key: str, value: dict[str, Any], ttl_seconds: int | None = None
+    ) -> None:
+        serialized = json.dumps(value, default=str)
+        if self.is_redis:
+            try:
+                if ttl_seconds and ttl_seconds > 0:
+                    await self._redis.set(key, serialized, ex=ttl_seconds)
+                else:
+                    await self._redis.set(key, serialized)
+                return
+            except Exception as exc:
+                logger.warning("Redis SET failed for %s, falling back to memory: %s", key, exc)
+
+        expires_at = (time.time() + ttl_seconds) if (ttl_seconds and ttl_seconds > 0) else None
+        async with self._lock:
+            self._kv_store[key] = (serialized, expires_at)
 
     # ------------------------------------------------------------------
     # Async Trace Queue (non-blocking push from gateway hot path)
@@ -96,7 +146,7 @@ class StateStore:
         settings = get_settings()
         serialized = json.dumps(payload, default=str)
 
-        if self._mode == "redis" and self._redis is not None:
+        if self.is_redis:
             try:
                 await self._redis.rpush(settings.trace_queue_key, serialized)
                 return
@@ -109,7 +159,7 @@ class StateStore:
     async def queue_depth(self) -> int:
         """Return approximate number of queued trace events."""
         settings = get_settings()
-        if self._mode == "redis" and self._redis is not None:
+        if self.is_redis:
             try:
                 return int(await self._redis.llen(settings.trace_queue_key))
             except Exception:
@@ -117,65 +167,58 @@ class StateStore:
         return len(self._trace_queue)
 
     # ------------------------------------------------------------------
-    # Fixed-window RPM helper (ready for M2 enforcement)
+    # Sliding-window RPM rate limiter (Redis ZSET + in-memory deque)
     # ------------------------------------------------------------------
 
-    async def check_rate_limit(self, team_id: str, rpm_limit: int) -> tuple[bool, int]:
-        """Increment and check per-minute request count.
+    async def sliding_window_rate_limit(
+        self, key: str, limit: int, window_seconds: int = 60
+    ) -> tuple[bool, int, int]:
+        """Check and record one request against a sliding time window.
 
         Returns:
-            `(allowed, current_count)`
+            `(allowed, current_count, retry_after_seconds)`
         """
-        window = int(time.time() // 60)
-        key = f"tomato:rpm:{team_id}:{window}"
-
-        if self._mode == "redis" and self._redis is not None:
-            try:
-                count = int(await self._redis.incr(key))
-                if count == 1:
-                    await self._redis.expire(key, 65)
-                return count <= rpm_limit, count
-            except Exception as exc:
-                logger.warning("Redis RPM check failed, falling back to memory: %s", exc)
-
         now = time.time()
+        window_start = now - window_seconds
+
+        if self.is_redis:
+            try:
+                member = f"{now:.6f}:{uuid.uuid4().hex[:8]}"
+                pipe = self._redis.pipeline()
+                pipe.zremrangebyscore(key, 0, window_start)
+                pipe.zcard(key)
+                _, current_count = await pipe.execute()
+                current_count = int(current_count)
+
+                if current_count >= limit:
+                    oldest = await self._redis.zrange(key, 0, 0, withscores=True)
+                    retry_after = (
+                        max(1, int(window_seconds - (now - float(oldest[0][1])) + 1))
+                        if oldest
+                        else 1
+                    )
+                    return False, current_count, retry_after
+
+                pipe = self._redis.pipeline()
+                pipe.zadd(key, {member: now})
+                pipe.expire(key, window_seconds + 5)
+                await pipe.execute()
+                return True, current_count + 1, 0
+            except Exception as exc:
+                logger.warning("Redis sliding window failed, falling back to memory: %s", exc)
+
         async with self._lock:
-            # Prune expired windows opportunistically
-            expired = [k for k, (_, exp) in self._rate_counters.items() if exp < now]
-            for k in expired:
-                self._rate_counters.pop(k, None)
+            timestamps = self._sliding_windows.setdefault(key, deque())
+            while timestamps and timestamps[0] <= window_start:
+                timestamps.popleft()
 
-            count, _ = self._rate_counters.get(key, (0, now + 65.0))
-            count += 1
-            self._rate_counters[key] = (count, now + 65.0)
-            return count <= rpm_limit, count
+            if len(timestamps) >= limit:
+                oldest_ts = timestamps[0]
+                retry_after = max(1, int(window_seconds - (now - oldest_ts) + 1))
+                return False, len(timestamps), retry_after
 
-    # ------------------------------------------------------------------
-    # Provider circuit-breaker primitives (ready for M2 enforcement)
-    # ------------------------------------------------------------------
-
-    async def record_provider_success(self, provider: str) -> None:
-        async with self._lock:
-            self._cb_state[provider] = {"failures": 0, "opened_until": 0.0}
-
-    async def record_provider_failure(self, provider: str) -> None:
-        settings = get_settings()
-        async with self._lock:
-            state = self._cb_state.setdefault(
-                provider, {"failures": 0, "opened_until": 0.0}
-            )
-            state["failures"] += 1
-            if state["failures"] >= settings.circuit_breaker_failure_threshold:
-                state["opened_until"] = (
-                    time.time() + settings.circuit_breaker_recovery_seconds
-                )
-
-    async def is_provider_circuit_open(self, provider: str) -> bool:
-        async with self._lock:
-            state = self._cb_state.get(provider)
-            if not state:
-                return False
-            return time.time() < float(state.get("opened_until", 0.0))
+            timestamps.append(now)
+            return True, len(timestamps), 0
 
 
 # Module-level singleton shared across FastAPI app lifespan
