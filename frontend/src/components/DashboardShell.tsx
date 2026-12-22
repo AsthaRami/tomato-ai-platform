@@ -51,6 +51,9 @@ export function DashboardShell() {
   const [evalRuns, setEvalRuns] = useState<EvalRunRecord[]>([]);
   const [orders, setOrders] = useState<MockOrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [highlightedTraceId, setHighlightedTraceId] = useState<string | null>(null);
@@ -61,7 +64,8 @@ export function DashboardShell() {
     else root.classList.remove("dark");
   }, [darkMode]);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (silent = false) => {
+    if (!silent) setRefreshing(true);
     setError(null);
     try {
       const [m, t, p, e, o] = await Promise.all([
@@ -76,6 +80,13 @@ export function DashboardShell() {
       setPrompts(p.items);
       setEvalRuns(e.items);
       setOrders(o.items);
+      setLastUpdated(
+        new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      );
       setRefreshToken((n) => n + 1);
     } catch (err) {
       setError(
@@ -85,14 +96,24 @@ export function DashboardShell() {
       );
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    loadAll();
-    const interval = setInterval(loadAll, 15000);
-    return () => clearInterval(interval);
+    loadAll(false);
   }, [loadAll]);
+
+  // Crisp 5s live auto-refresh while the tab is visible
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const interval = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        loadAll(true);
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [autoRefresh, loadAll]);
 
   function handleViewTrace(traceId: string) {
     setHighlightedTraceId(traceId);
@@ -124,24 +145,40 @@ export function DashboardShell() {
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Live Health Pill */}
-            <div className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs dark:border-slate-800 dark:bg-slate-900 md:flex">
+            {/* Live Health & Auto-Refresh Pill */}
+            <button
+              type="button"
+              onClick={() => setAutoRefresh((v) => !v)}
+              title="Toggle 5s live auto-refresh"
+              className="hidden items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700 md:flex"
+            >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  metrics && !error ? "bg-emerald-500" : "bg-rose-500"
+                  metrics && !error
+                    ? autoRefresh
+                      ? "animate-pulse bg-emerald-500"
+                      : "bg-emerald-500"
+                    : "bg-rose-500"
                 }`}
               />
               <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                {metrics ? `${metrics.redis.mode} · ${metrics.total_requests} reqs` : "offline"}
+                {metrics
+                  ? `${autoRefresh ? "LIVE" : "PAUSED"} · ${metrics.redis.mode} · ${metrics.total_requests} reqs`
+                  : "offline"}
               </span>
-            </div>
+              {lastUpdated && (
+                <span className="border-l border-slate-200 pl-2 font-mono text-[10px] text-slate-400 dark:border-slate-700">
+                  {lastUpdated}
+                </span>
+              )}
+            </button>
 
             <button
-              onClick={loadAll}
+              onClick={() => loadAll(false)}
               className="btn-secondary p-2"
-              title="Refresh dashboard"
+              title="Refresh dashboard now"
             >
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
             </button>
 
             <button

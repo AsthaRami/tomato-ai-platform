@@ -44,7 +44,8 @@ export function TracesTab({
   useEffect(() => {
     let active = true;
     async function load() {
-      setLoading(true);
+      // Only show initial loading message when table is currently empty (prevents flicker on live polling)
+      setLoading((prev) => (traces.length === 0 ? true : prev));
       try {
         const res = await fetchTraces({
           limit: 50,
@@ -69,6 +70,7 @@ export function TracesTab({
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [teamFilter, providerFilter, searchId, highlightedTraceId, refreshToken]);
 
   return (

@@ -42,6 +42,12 @@ MODEL_PRICING_USD_PER_1M: dict[str, tuple[float, float]] = {
     "deepseek-r1-distill-llama-70b": (0.75, 0.99),
 }
 
+# Transparently redirect deprecated model names to active replacements
+DEPRECATED_MODEL_ALIASES: dict[str, str] = {
+    "llama-3.3-70b-versatile": "llama-3.1-8b-instant",
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+}
+
 GROQ_MODEL_PREFIXES = (
     "llama-",
     "mixtral-",
@@ -156,16 +162,22 @@ def detect_provider_for_model(model: str) -> str | None:
     return None
 
 
+def normalize_model_name(model: str) -> str:
+    """Redirect deprecated model identifiers to their active replacements."""
+    cleaned = model.strip()
+    if cleaned.lower().startswith("models/"):
+        cleaned = cleaned[len("models/") :]
+    return DEPRECATED_MODEL_ALIASES.get(cleaned.lower(), cleaned)
+
+
 def default_model_for_provider(provider: str, settings: Settings, strategy: str = "fastest") -> str:
-    """Return default model for a given provider and routing strategy."""
+    """Return default active model for a given provider and routing strategy."""
     if provider == "gemini":
-        if strategy == "best_quality":
-            return settings.gemini_quality_model
-        return settings.gemini_model
+        chosen = settings.gemini_quality_model if strategy == "best_quality" else settings.gemini_model
+        return normalize_model_name(chosen)
     if provider == "groq":
-        if strategy == "cheapest":
-            return settings.groq_fast_model
-        return settings.groq_model
+        chosen = settings.groq_fast_model if strategy == "cheapest" else settings.groq_model
+        return normalize_model_name(chosen)
     raise ValueError(f"Unsupported provider: {provider}")
 
 
@@ -191,9 +203,7 @@ def resolve_route_candidates(
 
     if explicit_provider is not None:
         # Caller explicitly targeted a known model/provider; still configure cross-provider fallback.
-        normalized_model = requested_model.strip()
-        if normalized_model.lower().startswith("models/"):
-            normalized_model = normalized_model[len("models/") :]
+        normalized_model = normalize_model_name(requested_model)
         if normalized_model.lower() in SUPPORTED_PROVIDERS:
             primary_model = default_model_for_provider(explicit_provider, settings, strategy)
         else:
@@ -224,11 +234,15 @@ def resolve_route_candidates(
         else ("groq" if primary_provider == "gemini" else "gemini")
     )
 
-    primary_model = primary_model_override or default_model_for_provider(
-        primary_provider, settings, strategy
+    primary_model = (
+        normalize_model_name(primary_model_override)
+        if primary_model_override
+        else default_model_for_provider(primary_provider, settings, strategy)
     )
-    fallback_model = fallback_model_override or default_model_for_provider(
-        fallback_provider, settings, strategy
+    fallback_model = (
+        normalize_model_name(fallback_model_override)
+        if fallback_model_override
+        else default_model_for_provider(fallback_provider, settings, strategy)
     )
 
     candidates = [RouteCandidate(provider=primary_provider, model=primary_model)]
