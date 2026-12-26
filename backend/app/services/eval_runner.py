@@ -441,6 +441,7 @@ async def execute_eval_run(
                                 if resp2.status_code == 200:
                                     data2 = resp2.json()
                                     total_cost_inr += float(resp2.headers.get("x-tomato-cost-inr") or 0.0)
+                                    resolved_provider = resp2.headers.get("x-tomato-provider") or resolved_provider
                                     msg2 = ((data2.get("choices") or [{}])[0].get("message") or {})
                                     final_content = str(msg2.get("content") or "").strip()
                                 if not final_content:
