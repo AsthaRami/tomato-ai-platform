@@ -11,8 +11,8 @@ Tomato AI Platform sits between 40+ product teams and multiple LLM providers (`g
 ## Key Features
 
 ### Mandatory Milestones (`M1`–`M8`, `G1`)
-- [x] **M1 — Core OpenAI-Compatible Gateway**: `POST /v1/chat/completions`, real async calls to `gemini` (`gemini-3.5-flash-lite`) & `groq` (`llama-3.1-8b-instant`), pre-stream validated SSE streaming (`data: [DONE]`), tool-call pass-through, Bearer API key auth (`tmt_...`, SHA-256 hashed), and `X-Tomato-Chaos: fail-provider=<name>` fallback hook.
-- [x] **M2 — Routing, Retries & 3-State Circuit Breaker**: Per-team routing (`cheapest`, `fastest`, `best_quality`), exponential backoff + jitter (`max 2 retries`), automatic fallback on `429`/`5xx`/timeouts/chaos, 3-state circuit breaker (`CLOSED`/`OPEN`/`HALF_OPEN`: 5 failures in 30s → OPEN for 20s → 1 probe). Includes `DEPRECATED_MODEL_ALIASES` redirecting legacy names (`llama-3.3-70b-versatile`, `gemini-2.5-flash`) to active models.
+- [x] **M1 — Core OpenAI-Compatible Gateway**: `POST /v1/chat/completions`, real async calls to `gemini` (`gemini-3.5-flash-lite`) & `groq` (`llama-3.3-70b-versatile`), pre-stream validated SSE streaming (`data: [DONE]`), tool-call pass-through, Bearer API key auth (`tmt_...`, SHA-256 hashed), and `X-Tomato-Chaos: fail-provider=<name>` fallback hook.
+- [x] **M2 — Routing, Retries & 3-State Circuit Breaker**: Per-team routing (`cheapest`, `fastest`, `best_quality`), exponential backoff + jitter (`max 2 retries`), automatic fallback on `429`/`5xx`/timeouts/chaos, 3-state circuit breaker (`CLOSED`/`OPEN`/`HALF_OPEN`: 5 failures in 30s → OPEN for 20s → 1 probe). Includes `DEPRECATED_MODEL_ALIASES` redirecting legacy names (`llama-3.1-8b-instant`, `gemini-2.5-flash`) to active models.
 - [x] **M3 — Budgets & Per-Key Rate Limits**: Redis sliding-window RPM limiter (in-memory deque fallback), INR pricing table per 1K tokens, atomic post-completion ₹ cost deduction (`spent_inr = spent_inr + cost`), and OpenAI-style HTTP `429` (`rate_limit_exceeded` / `budget_exceeded`).
 - [x] **M4 — Team-Isolated Semantic Cache**: Cosine similarity cache (`θ=0.92`, TTL `3600s`) isolated by `(team_id, embedding_backend, format_signature)`. Never caches `tools`, tool history, `tool_calls`, or `no_cache` prompts. Uses Gemini `text-embedding-004` with local hashed 256-dim fallback, storing in PostgreSQL `pgvector` or in-memory cosine store.
 - [x] **M5 — Guardrails**: Indian PII redaction before LLM calls, cache, and logs (**Aadhaar → PAN → Email → Indian Phone**), blocked-topics policy (`HTTP 400`, checks **only the latest `user` message** to prevent conversation poisoning), and JSON / JSON-Schema validation with 1 auto-repair retry.
@@ -36,7 +36,7 @@ Tomato AI Platform sits between 40+ product teams and multiple LLM providers (`g
 | **Backend (`/backend`)** | Python 3.11, FastAPI (async), SQLAlchemy 2.0 (`asyncpg` / `aiosqlite`), Pydantic v2, `httpx`, `jsonschema` |
 | **Database** | PostgreSQL with `pgvector` (Docker / Supabase / Neon) + automatic zero-dep SQLite dev fallback |
 | **Cache / Queue / Limits** | Redis (Upstash-compatible) + automatic in-memory fallback (`asyncio.Queue`, sliding window deques, KV dict) |
-| **LLM Providers** | Google Gemini (`gemini-3.5-flash-lite` + `text-embedding-004`) & Groq (`llama-3.1-8b-instant`) via OpenAI-compatible REST |
+| **LLM Providers** | Google Gemini (`gemini-3.5-flash-lite` + `text-embedding-004`) & Groq (`llama-3.3-70b-versatile`) via OpenAI-compatible REST |
 | **Frontend (`/frontend`)** | Next.js 14 (App Router), TypeScript, Tailwind CSS, Lucide Icons |
 | **Deployment** | Render (`render.yaml` / `backend/Dockerfile`) + Vercel (`frontend/`) |
 
@@ -140,7 +140,7 @@ Set `NEXT_PUBLIC_API_URL` in `.env.local` (defaults to `http://localhost:8000`).
 | `GEMINI_API_KEY` | Yes* | — | Google AI Studio key for `gemini` provider & `text-embedding-004` |
 | `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Active Gemini chat model |
 | `GROQ_API_KEY` | Yes* | — | Groq Console key for `groq` provider |
-| `GROQ_MODEL` | No | `llama-3.1-8b-instant` | Active Groq chat model |
+| `GROQ_MODEL` | No | `llama-3.3-70b-versatile` | Active Groq chat model |
 | `ENABLE_EVAL_HOOKS` | Eval | `true` | Enables `POST /api/eval/team` and `GET /api/eval/providers` |
 | `DATABASE_URL` | No | `sqlite+aiosqlite:///./tomato_dev.db` | SQLite locally; `postgresql+asyncpg://...` (or `postgresql://...`) on Docker/Supabase/Neon |
 | `REDIS_URL` | No | unset (in-memory fallback) | Upstash or local Redis URL for distributed RPM/CB/trace queue |

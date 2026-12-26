@@ -35,7 +35,7 @@ MODEL_PRICING_USD_PER_1M: dict[str, tuple[float, float]] = {
     "gemini-1.5-flash": (0.075, 0.30),
     "gemini-1.5-pro": (1.25, 5.00),
     # Groq models
-    "llama-3.1-8b-instant": (0.05, 0.08),
+    "llama-3.3-70b-versatile": (0.59, 0.79),
     "mixtral-8x7b-32768": (0.24, 0.24),
     "gemma2-9b-it": (0.20, 0.20),
     "qwen-qwq-32b": (0.29, 0.39),
@@ -44,7 +44,7 @@ MODEL_PRICING_USD_PER_1M: dict[str, tuple[float, float]] = {
 
 # Transparently redirect deprecated model names to active replacements
 DEPRECATED_MODEL_ALIASES: dict[str, str] = {
-    "llama-3.3-70b-versatile": "llama-3.1-8b-instant",
+    "llama-3.1-8b-instant": "llama-3.3-70b-versatile",
     "gemini-2.5-flash": "gemini-3.5-flash-lite",
 }
 

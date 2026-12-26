@@ -55,8 +55,8 @@ class Settings(BaseSettings):
     # --- LLM Provider 2: Groq (OpenAI-compatible endpoint) ---
     groq_api_key: str | None = None
     groq_base_url: str = "https://api.groq.com/openai/v1"
-    groq_model: str = "llama-3.1-8b-instant"
-    groq_fast_model: str = "llama-3.1-8b-instant"
+    groq_model: str = "llama-3.3-70b-versatile"
+    groq_fast_model: str = "llama-3.3-70b-versatile"
 
     # --- Gateway HTTP & resilience settings ---
     upstream_timeout_s: float = 60.0

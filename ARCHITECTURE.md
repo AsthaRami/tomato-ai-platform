@@ -25,7 +25,7 @@ flowchart TD
     end
 
     A6 -->|"OpenAI-compat REST"| Gemini["Google Gemini\ngemini-3.5-flash-lite\n+ text-embedding-004"]
-    A6 -->|"OpenAI-compat REST"| Groq["Groq\nllama-3.1-8b-instant"]
+    A6 -->|"OpenAI-compat REST"| Groq["Groq\nllama-3.3-70b-versatile"]
 
     A8 -.->|"Fire-and-forget asyncio.create_task\n(0ms extra latency)"| Shadow["Shadow Mode (A/B)\nPOST/GET /admin/shadow-mode"]
     Shadow -.-> Gemini
@@ -87,7 +87,7 @@ flowchart TD
 |     gemini-3.5-flash-lite|  |  - RPM sliding windows   |  |  - teams, api_keys        |
 |     + text-embedding-004 |  |  - Circuit breaker state |  |  - routing_policies       |
 |  2. Groq API             |  |  - Trace queue list      |  |  - prompt_versions        |
-|     llama-3.1-8b-instant |  +------------+-------------+  |  - traces (async writes)  |
+|     llama-3.3-70b-versatile |  +------------+-------------+  |  - traces (async writes)  |
 +--------------------------+               | BLPOP / get()  |  - eval_runs, mock_orders |
                                            v                |  - semantic_cache_entries |
                               +--------------------------+  +-------------^-------------+
@@ -176,7 +176,7 @@ Every lookup and store is isolated by **three keys**:
 
 `GET /api/admin/metrics` computes real estimated savings against a baseline premium model (`gemini-2.5-pro`: ₹0.105/1K input, ₹0.840/1K output at ₹84/USD) with zero caching:
 - `savings_from_cache_inr`: Baseline cost avoided on successful `cache_hit=True` requests.
-- `savings_from_routing_inr`: `max(0, baseline_cost - actual_cost)` across non-cached completions routed to `gemini-3.5-flash-lite` or `llama-3.1-8b-instant`.
+- `savings_from_routing_inr`: `max(0, baseline_cost - actual_cost)` across non-cached completions routed to `gemini-3.5-flash-lite` or `llama-3.3-70b-versatile`.
 - `total_saved_inr` & `savings_percent`: Displayed live on the Overview dashboard beside Total Spend.
 
 ---
